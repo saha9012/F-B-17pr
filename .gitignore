@@ -12,6 +12,7 @@ server/.env
 
 # HTTPS certs (локальные)
 server/certs/*.pem
+server/certs/*.pfx
 
 # Runtime data
 *.log

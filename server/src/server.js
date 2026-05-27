@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const selfsigned = require('selfsigned');
 
 const express = require('express');
 const cors = require('cors');
@@ -323,20 +324,42 @@ app.post('/api/reminders/snooze', (req, res) => {
 const CERT_DIR = path.join(__dirname, '..', 'certs');
 const keyPath = path.join(CERT_DIR, 'localhost-key.pem');
 const certPath = path.join(CERT_DIR, 'localhost-cert.pem');
+const pfxPath = path.join(CERT_DIR, 'localhost.pfx');
 
-if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
-  console.error('HTTPS certs not found. Create server/certs/localhost-key.pem and server/certs/localhost-cert.pem');
-  console.error('See README.md (root)');
-  process.exit(1);
-}
+let httpsOptions;
 
-const httpsServer = https.createServer(
-  {
+if (fs.existsSync(pfxPath)) {
+  httpsOptions = {
+    pfx: fs.readFileSync(pfxPath),
+    passphrase: process.env.HTTPS_PFX_PASSPHRASE || 'cursordev',
+  };
+} else if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+  httpsOptions = {
     key: fs.readFileSync(keyPath),
     cert: fs.readFileSync(certPath),
-  },
-  app
-);
+  };
+} else {
+  // Windows-lab friendly fallback: generate a local cert in memory when PEM files are absent.
+  console.warn('[HTTPS] cert files not found, generating temporary self-signed certificate');
+  const attrs = [{ name: 'commonName', value: 'localhost' }];
+  const pems = selfsigned.generate(attrs, {
+    days: 365,
+    keySize: 2048,
+    algorithm: 'sha256',
+    extensions: [
+      { name: 'basicConstraints', cA: true },
+      { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+      { name: 'extKeyUsage', serverAuth: true },
+      {
+        name: 'subjectAltName',
+        altNames: [{ type: 2, value: 'localhost' }],
+      },
+    ],
+  });
+  httpsOptions = { key: pems.private, cert: pems.cert };
+}
+
+const httpsServer = https.createServer(httpsOptions, app);
 
 // Socket.IO оставляем как «поддержку» предыдущих практик (можно использовать для live‑обновлений)
 const io = new Server(httpsServer, { cors: { origin: '*' } });
